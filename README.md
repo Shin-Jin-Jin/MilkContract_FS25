@@ -95,6 +95,11 @@ Works for **cow milk** and **buffalo milk** (barn tank) and **goat milk** (palle
 3. Enable **MilkContract** in the in-game mod selection.
 4. Open the in-game menu and select the **Milk Contract** page.
 
+### Beta builds
+
+Fixes land on the `beta` branch first and ship to the Modhub roughly once a month. Every push to `beta` builds a fresh ZIP:
+[**latest beta**](https://github.com/Shin-Jin-Jin/MilkContract_FS25/releases/tag/latest-beta). Back up your savegame, and keep the file name `FS25_MilkContract.zip` — renamed, the game treats it as a different mod.
+
 ## Compatibility
 
 - Cow husbandries use the milk-tank specialization; goat (and similar pallet-output) husbandries use the pallet specialization — both are detected automatically.

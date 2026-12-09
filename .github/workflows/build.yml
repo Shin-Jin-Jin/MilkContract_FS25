@@ -1,0 +1,85 @@
+name: Mod-ZIP bauen
+
+# main / Pull Requests  -> pruefen + ZIP als Artefakt
+# beta                  -> zusaetzlich Vorab-Release "latest-beta" mit FS25_MilkContract.zip (wird bei jedem Push ersetzt)
+# Tag 1.2.3.4           -> regulaeres Release mit ZIP und Notizen aus CHANGELOG.md (fuer den ModHub-Upload)
+
+on:
+  push:
+    branches: [main, beta]
+    tags: ['[0-9]+.[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Werkzeuge installieren
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lua5.1 libxml2-utils zip unzip
+
+      - name: Pruefen und ZIP bauen
+        run: bash .github/scripts/build.sh
+
+      - name: ZIP als Artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.MOD_NAME }}-${{ env.MOD_VERSION }}-${{ github.sha }}
+          path: dist/${{ env.MOD_NAME }}.zip
+          retention-days: 30
+
+      - name: Beta-Release aktualisieren
+        if: github.event_name == 'push' && github.ref == 'refs/heads/beta'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          short="${GITHUB_SHA::7}"
+          {
+            echo "**Beta – nicht im ModHub.** Stand \`${short}\` vom Branch \`beta\`, Version ${MOD_VERSION}."
+            echo
+            echo "- Savegame vorher sichern / back up your savegame first."
+            echo "- ZIP **nicht umbenennen** – nur als \`${MOD_NAME}.zip\` erkennt der LS sie als dieselbe Mod. / Do **not** rename the ZIP."
+            echo "- Fehler bitte als Issue melden / please report bugs as an issue."
+            echo
+            echo "### Änderungen seit der letzten ModHub-Version (main)"
+            git log --no-merges --format='- %s (%h)' origin/main..HEAD || true
+          } > notes.md
+          git tag -f latest-beta "$GITHUB_SHA"
+          git push -f origin refs/tags/latest-beta
+          if gh release view latest-beta >/dev/null 2>&1; then
+            gh release upload latest-beta "dist/${MOD_NAME}.zip" --clobber
+            gh release edit latest-beta --prerelease --title "Beta ${MOD_VERSION} (${short})" --notes-file notes.md
+          else
+            gh release create latest-beta "dist/${MOD_NAME}.zip" --prerelease --verify-tag \
+              --title "Beta ${MOD_VERSION} (${short})" --notes-file notes.md
+          fi
+
+      - name: Release fuer den ModHub
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          [ "$tag" = "$MOD_VERSION" ] || { echo "::error::Tag $tag passt nicht zur modDesc-Version $MOD_VERSION"; exit 1; }
+          awk -v v="$MOD_VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Siehe CHANGELOG.md." > notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "dist/${MOD_NAME}.zip" --clobber
+          else
+            gh release create "$tag" "dist/${MOD_NAME}.zip" --verify-tag --title "$MOD_VERSION" --notes-file notes.md
+          fi
