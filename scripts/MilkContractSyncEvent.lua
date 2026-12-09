@@ -17,7 +17,8 @@ end
 
 function MilkContractSyncEvent.new(entries, offerSeed)
     local self = MilkContractSyncEvent.emptyNew()
-    self.entries   = entries or {}   -- Liste aus { farmId=, dairyId= }
+    -- Liste aus { farmId=, dairyId=, milkType=, contract= (nur Server) | state= (nur Client) }
+    self.entries   = entries or {}
     self.offerSeed = offerSeed or 1
     return self
 end
@@ -32,6 +33,12 @@ function MilkContractSyncEvent:writeStream(streamId, connection)
         streamWriteInt32(streamId, e.farmId or 0)
         streamWriteString(streamId, e.dairyId or "")
         streamWriteString(streamId, e.milkType or "cow")
+        -- voller Laufzeitstand des Vertrags (Geliefert, Restlaufzeit, Auflagen ...)
+        local hasState = e.contract ~= nil and e.contract.writeStream ~= nil
+        streamWriteBool(streamId, hasState)
+        if hasState then
+            e.contract:writeStream(streamId, connection)
+        end
     end
 end
 
@@ -44,6 +51,9 @@ function MilkContractSyncEvent:readStream(streamId, connection)
         e.farmId   = streamReadInt32(streamId)
         e.dairyId  = streamReadString(streamId)
         e.milkType = streamReadString(streamId)
+        if streamReadBool(streamId) then
+            e.state = MilkContract.readStateFromStream(streamId, connection)
+        end
         self.entries[i] = e
     end
     self:run(connection)
@@ -54,11 +64,30 @@ function MilkContractSyncEvent:run(connection)
     if g_server ~= nil then
         return
     end
-    if g_milkContractManager ~= nil then
-        g_milkContractManager.offerSeed = self.offerSeed or g_milkContractManager.offerSeed
-        g_milkContractManager:applySyncEntries(self.entries)
-        g_milkContractManager:rebuildOffer()
+    if g_milkContractManager ~= nil and g_milkContractManager.data ~= nil then
+        MilkContractSyncEvent.apply(self.entries, self.offerSeed)
+    else
+        -- Manager am Client noch nicht fertig -> merken, wird nach dem Laden angewendet
+        MilkContractSyncEvent.pending = { entries = self.entries, offerSeed = self.offerSeed }
     end
+end
+
+function MilkContractSyncEvent.apply(entries, offerSeed)
+    local m = g_milkContractManager
+    m.offerSeed = offerSeed or m.offerSeed
+    m:applySyncEntries(entries)
+    m:rebuildOffer()
+    m:refreshOpenFrame()
+end
+
+-- Vom Bootstrap nach dem Erzeugen des Managers aufgerufen.
+function MilkContractSyncEvent.applyPending()
+    local p = MilkContractSyncEvent.pending
+    if p == nil or g_server ~= nil or g_milkContractManager == nil or g_milkContractManager.data == nil then
+        return
+    end
+    MilkContractSyncEvent.pending = nil
+    MilkContractSyncEvent.apply(p.entries, p.offerSeed)
 end
 
 function MilkContractSyncEvent.sendToClients()
@@ -68,6 +97,16 @@ function MilkContractSyncEvent.sendToClients()
     g_server:broadcastEvent(MilkContractSyncEvent.new(
         g_milkContractManager:getSyncEntries(),
         g_milkContractManager.offerSeed), false, nil, nil)
+end
+
+-- Server -> EIN Client (beim Beitritt, siehe sendInitialClientState-Hook).
+function MilkContractSyncEvent.sendToConnection(connection)
+    if g_server == nil or g_milkContractManager == nil or connection == nil then
+        return
+    end
+    connection:sendEvent(MilkContractSyncEvent.new(
+        g_milkContractManager:getSyncEntries(),
+        g_milkContractManager.offerSeed))
 end
 
 
@@ -92,12 +131,14 @@ function MilkContractSyncRequestEvent:readStream(streamId, connection)
     self:run(connection)
 end
 
+-- Hinweis: Der eigentliche Beitritts-Sync laeuft jetzt serverseitig ueber
+-- FSBaseMission.sendInitialClientState. Diese Anfrage bleibt nur als Fallback;
+-- auf dem Dedi kam sie zu frueh (Verbindung noch nicht bereit) und die
+-- Antwort ging verloren -> Ursache fuer "nach Neustart keine Vertraege".
 function MilkContractSyncRequestEvent:run(connection)
     -- laeuft auf dem Server, wenn ein Client anfragt
-    if not connection:getIsServer() and g_milkContractManager ~= nil then
-        connection:sendEvent(MilkContractSyncEvent.new(
-            g_milkContractManager:getSyncEntries(),
-            g_milkContractManager.offerSeed))
+    if not connection:getIsServer() then
+        MilkContractSyncEvent.sendToConnection(connection)
     end
 end
 

@@ -4,6 +4,17 @@ All notable changes to **MilkContract** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and the project uses Farming Simulator's four-part version numbers.
 
+## [1.0.0.1]
+
+### Fixed
+- **Dedicated server: contracts missing after a server restart** (#2): the server loaded the contracts, but joining clients never received them — the join request was sent while the connection was not yet ready and the reply was dropped. The server now pushes the current state to every joining client via `FSBaseMission.sendInitialClientState`.
+- **Clients only knew "farm → dairy"**: the sync now carries the full contract state (delivered amounts, remaining term, requirements, accrued payout …) and clients build real contract objects. Previously the menu on pure clients (every player on a dedicated server) could throw a Lua error (`getPricePerLiter` on a plain table) and showed empty values.
+- Clients are re-synced after every day and period change, and an open Milk Contract page refreshes when new data arrives.
+- The dedicated server no longer tries to show local HUD notifications (it has no HUD); clients still get them via the notify event.
+
+### Changed
+- One info line in the log when contracts are loaded or saved (path + count), to make savegame issues on servers diagnosable.
+
 ## [1.0.0.0]
 
 First public Modhub release.

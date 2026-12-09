@@ -243,3 +243,89 @@ function MilkContract.loadFromXMLFile(xmlFile, key, dairyById)
     c.youngCount          = xmlFile:getInt(key   .. "#youngCount") or 0
     return c
 end
+
+-- --------------------------------------------------------------------------
+--  MP-Stream (Server -> Client)
+--  Clients brauchen den VOLLEN Laufzeitstand, sonst fehlen im Menue Geliefert,
+--  Restlaufzeit, Fortschritt usw. (auf dem Dedi ist JEDER Spieler Client).
+--  Reihenfolge in writeStream und readStateFromStream muss identisch sein.
+-- --------------------------------------------------------------------------
+local function writeOptFloat(streamId, v)
+    streamWriteBool(streamId, v ~= nil)
+    if v ~= nil then streamWriteFloat32(streamId, v) end
+end
+
+local function readOptFloat(streamId)
+    if streamReadBool(streamId) then return streamReadFloat32(streamId) end
+    return nil
+end
+
+local function writeOptInt(streamId, v)
+    streamWriteBool(streamId, v ~= nil)
+    if v ~= nil then streamWriteInt32(streamId, math.floor(v + 0.5)) end
+end
+
+local function readOptInt(streamId)
+    if streamReadBool(streamId) then return streamReadInt32(streamId) end
+    return nil
+end
+
+function MilkContract:writeStream(streamId, connection)
+    streamWriteFloat32(streamId, self.targetLiters or 0)
+    writeOptFloat(streamId, self.capPerPeriod)
+    streamWriteInt32(streamId, self.durationMonths or 12)
+    streamWriteInt32(streamId, self.periodsElapsed or 0)
+    streamWriteFloat32(streamId, self.priceBonus or 1)
+    streamWriteFloat32(streamId, self.carriedDebt or 0)
+    writeOptFloat(streamId, self.effQuotaPercent)
+    writeOptFloat(streamId, self.effHealth)
+    writeOptInt(streamId, self.effCalf)
+    writeOptFloat(streamId, self.effYoungShare)
+    writeOptInt(streamId, self.effYoungAge)
+    streamWriteFloat32(streamId, self.deliveredThisPeriod or 0)
+    streamWriteFloat32(streamId, self.deliveredTotal or 0)
+    streamWriteFloat32(streamId, self.premiumThisPeriod or 0)
+    streamWriteFloat32(streamId, self.accruedPayout or 0)
+    streamWriteFloat32(streamId, self.healthSum or 0)
+    streamWriteInt32(streamId, self.healthCount or 0)
+    streamWriteFloat32(streamId, self.youngSum or 0)
+    streamWriteInt32(streamId, self.youngCount or 0)
+end
+
+-- Liest den Stand als reine Datentabelle (die Molkerei wird erst beim
+-- Anwenden aufgeloest, damit der Stream immer vollstaendig gelesen wird).
+function MilkContract.readStateFromStream(streamId, connection)
+    local s = {}
+    s.targetLiters        = streamReadFloat32(streamId)
+    s.capPerPeriod        = readOptFloat(streamId)
+    s.durationMonths      = streamReadInt32(streamId)
+    s.periodsElapsed      = streamReadInt32(streamId)
+    s.priceBonus          = streamReadFloat32(streamId)
+    s.carriedDebt         = streamReadFloat32(streamId)
+    s.effQuotaPercent     = readOptFloat(streamId)
+    s.effHealth           = readOptFloat(streamId)
+    s.effCalf             = readOptInt(streamId)
+    s.effYoungShare       = readOptFloat(streamId)
+    s.effYoungAge         = readOptInt(streamId)
+    s.deliveredThisPeriod = streamReadFloat32(streamId)
+    s.deliveredTotal      = streamReadFloat32(streamId)
+    s.premiumThisPeriod   = streamReadFloat32(streamId)
+    s.accruedPayout       = streamReadFloat32(streamId)
+    s.healthSum           = streamReadFloat32(streamId)
+    s.healthCount         = streamReadInt32(streamId)
+    s.youngSum            = streamReadFloat32(streamId)
+    s.youngCount          = streamReadInt32(streamId)
+    return s
+end
+
+-- Baut am Client ein vollwertiges Vertragsobjekt (mit allen Methoden) aus
+-- einem gestreamten Stand. state=nil -> leerer Vertrag (nur Zuordnung).
+function MilkContract.newFromState(dairy, farmId, state)
+    local s = state or {}
+    local c = MilkContract.new(dairy, farmId, s.targetLiters, s.capPerPeriod)
+    if state == nil then return c end
+    for k, v in pairs(s) do
+        c[k] = v
+    end
+    return c
+end

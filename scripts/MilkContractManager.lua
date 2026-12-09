@@ -480,26 +480,47 @@ function MilkContractManager:doExtend(farmId, milkType)
 end
 
 -- =========================================================================
---  MP-Sync-Daten (nur Farm -> Molkerei; Vollzustand bleibt am Server)
+--  MP-Sync-Daten (Server -> Clients, voller Laufzeitstand je Vertrag)
 -- =========================================================================
 function MilkContractManager:getSyncEntries()
     local entries = {}
     for _, rec in ipairs(self:allContracts()) do
-        table.insert(entries, { farmId = rec.farmId, dairyId = rec.contract.dairyId, milkType = rec.milkType })
+        table.insert(entries, {
+            farmId   = rec.farmId,
+            dairyId  = rec.contract.dairyId,
+            milkType = rec.milkType,
+            contract = rec.contract,      -- wird im Event mitgestreamt
+        })
     end
     return entries
 end
 
--- Client uebernimmt die Zuordnung; baut leichte Anzeige-Objekte.
+-- Client uebernimmt die Vertraege als vollwertige MilkContract-Objekte.
+-- (Frueher nur { dairyId, dairy } ohne Methoden -> Lua-Fehler im Menue,
+-- z.B. contract:getPricePerLiter in getContractValueInfo.)
 function MilkContractManager:applySyncEntries(entries)
     self.contracts = {}
     for _, e in ipairs(entries or {}) do
         local dairy = self.data ~= nil and self.data.byId[e.dairyId] or nil
         if dairy ~= nil then
-            local mt = e.milkType or dairy.milkType or "cow"
-            self:setContract(e.farmId, mt, { dairyId = e.dairyId, dairy = dairy })
+            local mt = (e.milkType ~= nil and e.milkType ~= "") and e.milkType or dairy.milkType or "cow"
+            self:setContract(e.farmId, mt, MilkContract.newFromState(dairy, e.farmId, e.state))
+        else
+            Logging.warning("[MilkContract] Sync: unbekannte Molkerei '%s' - Vertrag nicht angezeigt", tostring(e.dairyId))
         end
     end
+end
+
+-- Offene Menue-Seite am Client neu zeichnen, wenn neue Daten kommen.
+function MilkContractManager:refreshOpenFrame()
+    if g_dedicatedServer ~= nil or g_gui == nil or g_gui.screenControllers == nil or InGameMenu == nil then
+        return
+    end
+    local menu  = g_gui.screenControllers[InGameMenu]
+    local frame = menu ~= nil and menu.MilkContractFrame or nil
+    if frame == nil or frame.refresh == nil then return end
+    if frame.getIsVisible ~= nil and not frame:getIsVisible() then return end
+    frame:refresh()
 end
 
 
@@ -511,7 +532,8 @@ function MilkContractManager:onDayChanged()
     if g_server == nil then return end
 
     local marketPrice = self:getCurrentMilkMarketPrice()
-    for _, rec in ipairs(self:allContracts()) do
+    local all = self:allContracts()
+    for _, rec in ipairs(all) do
         local farmId, contract = rec.farmId, rec.contract
         -- 1) Gesundheit sampeln (nur wenn die Molkerei sie fordert)
         if contract.dairy ~= nil and contract.dairy.needsHealthCheck ~= nil
@@ -530,6 +552,11 @@ function MilkContractManager:onDayChanged()
         if contract.peekTakeAmount ~= nil then
             self:collectMilk(farmId, contract)   -- Preis wird je Fuelltyp intern bestimmt
         end
+    end
+
+    -- Clients die neuen Liefermengen/Gesundheitswerte mitteilen
+    if #all > 0 and MilkContractSyncEvent ~= nil then
+        MilkContractSyncEvent.sendToClients()
     end
 end
 
@@ -679,8 +706,9 @@ function MilkContractManager:onPeriodChanged()
         end
     end
 
-    -- Clients ueber freigewordene/geaenderte Vertraege informieren
-    if anyEnded and MilkContractSyncEvent ~= nil then
+    -- Clients immer informieren: Laufzeit, Zaehler und Auszahlungen haben sich
+    -- geaendert, ggf. auch Angebot (Jahreswechsel) oder beendete Vertraege.
+    if MilkContractSyncEvent ~= nil then
         MilkContractSyncEvent.sendToClients()
     end
 end
@@ -734,6 +762,10 @@ end
 -- FS-Notification (defensiv, Methode variiert je Version) - nach VD-Muster.
 function MilkContractManager:notify(text)
     if text == nil then return end
+    -- Dedizierter Server hat kein HUD: lokal nichts anzeigen (Clients bekommen
+    -- die Meldung per MilkContractNotifyEvent). Verhindert Fehler mitten in der
+    -- Perioden-Abrechnung.
+    if g_dedicatedServer ~= nil then return end
     local mission = g_currentMission
     if mission == nil then return end
     if mission.addIngameNotification ~= nil and FSBaseMission ~= nil and FSBaseMission.INGAME_NOTIFICATION_OK ~= nil then
@@ -1046,6 +1078,7 @@ function MilkContractManager:saveToSavegame(missionInfo)
         Logging.warning("[MilkContract] Savegame-Datei konnte nicht angelegt werden (%s).", path)
         return
     end
+    Logging.info("[MilkContract] Speichere %d Vertrag/Vertraege nach %s", #self:allContracts(), path)
 
     xmlFile:setInt("milkContract#offerSeed", self.offerSeed or 1)
 
@@ -1067,12 +1100,20 @@ function MilkContractManager:restoreFromSavegame()
     -- Nur der Server laedt (Clients bekommen den Zustand per Sync-Event).
     if g_server == nil then return end
     local path = self:getSavegamePath()
-    if path == nil or not fileExists(path) then
+    if path == nil then
+        Logging.info("[MilkContract] Kein Savegame-Verzeichnis gesetzt - starte ohne Vertraege.")
+        return
+    end
+    if not fileExists(path) then
+        Logging.info("[MilkContract] Keine milkContract.xml gefunden (%s) - starte ohne Vertraege.", path)
         return
     end
 
     local xmlFile = XMLFile.load("milkContractSave", path)
-    if xmlFile == nil then return end
+    if xmlFile == nil then
+        Logging.warning("[MilkContract] milkContract.xml konnte nicht gelesen werden (%s).", path)
+        return
+    end
 
     self.offerSeed = xmlFile:getInt("milkContract#offerSeed") or self.offerSeed or 1
 
@@ -1087,6 +1128,8 @@ function MilkContractManager:restoreFromSavegame()
     end)
 
     xmlFile:delete()
+    Logging.info("[MilkContract] %d Vertrag/Vertraege geladen aus %s (dedizierter Server: %s)",
+        n, path, tostring(g_dedicatedServer ~= nil))
 end
 
 
@@ -1117,9 +1160,16 @@ local function onMissionLoaded(mission)
         g_milkContractManager:load()
     end
 
-    -- Ein reiner Client fordert die aktuelle Vertragsliste vom Server an.
-    if g_client ~= nil and g_server == nil and MilkContractSyncRequestEvent ~= nil then
-        MilkContractSyncRequestEvent.sendToServer()
+    -- Reiner Client: einen evtl. schon eingetroffenen Sync jetzt anwenden.
+    -- Den Beitritts-Sync schickt der Server selbst (sendInitialClientState);
+    -- die Anfrage hier bleibt nur als Fallback.
+    if g_client ~= nil and g_server == nil then
+        if MilkContractSyncEvent ~= nil and MilkContractSyncEvent.applyPending ~= nil then
+            MilkContractSyncEvent.applyPending()
+        end
+        if MilkContractSyncRequestEvent ~= nil then
+            MilkContractSyncRequestEvent.sendToServer()
+        end
     end
 
     -- Menue-Seite nur am Client einhaengen (Dedi hat keine GUI).
@@ -1144,6 +1194,20 @@ end
 if Mission00 ~= nil and Mission00.loadMission00Finished ~= nil then
     Mission00.loadMission00Finished =
         Utils.appendedFunction(Mission00.loadMission00Finished, onMissionLoaded)
+end
+
+-- MP: Jedem beitretenden Client den aktuellen Stand schicken. Laeuft am Server,
+-- sobald der Client fertig geladen hat - erst dann nimmt die Verbindung Events
+-- an. Behebt "Dedicated Server: nach Neustart keine Vertraege" (Issue #2).
+local function onSendInitialClientState(mission, connection, user, farm)
+    if MilkContractSyncEvent ~= nil and MilkContractSyncEvent.sendToConnection ~= nil then
+        MilkContractSyncEvent.sendToConnection(connection)
+    end
+end
+
+if FSBaseMission ~= nil and FSBaseMission.sendInitialClientState ~= nil then
+    FSBaseMission.sendInitialClientState =
+        Utils.appendedFunction(FSBaseMission.sendInitialClientState, onSendInitialClientState)
 end
 
 -- Persistenz: prependedFunction wie in der Liefermod (missionInfo als Argument).
