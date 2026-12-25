@@ -1001,6 +1001,12 @@ function MilkContractManager:getYoungShare(farmId, fillTypeName, maxAgeMonths)
     return young / total * 100
 end
 
+-- FS25 verteilt die Produktion einer Periode auf alle Spieltage.
+-- Auch der Ersatzwert aus den Tier-Clustern gilt fuer die ganze Periode.
+local function milkPerGameDay(periodLiters)
+    return periodLiters / math.max(1, g_currentMission.environment.daysPerPeriod or 1)
+end
+
 -- Geschaetzte Tagesmilchmenge (Liter). Nutzt die schon im Spiel gerechneten
 -- litersPerHour aus spec_husbandryMilk (siehe onHusbandryAnimalsUpdate).
 function MilkContractManager:estimateDailyMilk(farmId, fillTypeName)
@@ -1024,7 +1030,7 @@ function MilkContractManager:estimateDailyMilk(farmId, fillTypeName)
             end
         end
     end
-    return total
+    return milkPerGameDay(total)
 end
 
 -- Tagesmenge eines Stalls direkt aus den Tier-Clustern, gleiche Formel wie
@@ -1074,7 +1080,7 @@ function MilkContractManager:listMilkStalls(farmId)
             if rec == nil then rec = { name = name, count = 0, tank = 0, pallets = 0, daily = 0, stored = 0 }; byFt[name] = rec end
             rec.count = rec.count + 1
             if e.kind == "milk" then rec.tank = rec.tank + 1 else rec.pallets = rec.pallets + 1 end
-            rec.daily = rec.daily + ((spec.litersPerHour ~= nil and spec.litersPerHour[ft]) or 0) * 24
+            rec.daily = rec.daily + milkPerGameDay(((spec.litersPerHour ~= nil and spec.litersPerHour[ft]) or 0) * 24)
             if e.kind == "milk" then
                 rec.stored = rec.stored + (e.placeable:getHusbandryFillLevel(ft) or 0)
             else
