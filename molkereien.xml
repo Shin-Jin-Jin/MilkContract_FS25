@@ -16,6 +16,10 @@
          ############################################################### -->
     <settings>
 
+        <!-- Treuebonus bei Verlaengerung in Prozent, zusaetzlich zum
+             Laufzeitbonus. 0 = kein Treuebonus, -1 = unbegrenzt. -->
+        <loyalty maxBonusPercent="15" />
+
         <!-- Herdengesundheit als Bio-Kriterium:
              gleitender Mittelwert ueber den Vertragszeitraum. -->
         <health sampleOnDayChange="true"

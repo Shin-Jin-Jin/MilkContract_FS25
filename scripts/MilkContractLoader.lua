@@ -17,6 +17,7 @@ function MilkContractLoader.registerSchema()
     schema:register(XMLValueType.BOOL, "milkContracts.settings.health#acrossAllHusbandries", "", true)
     schema:register(XMLValueType.BOOL, "milkContracts.settings.surplus#keepInStorage", "", true)
     schema:register(XMLValueType.BOOL, "milkContracts.settings.scaling#scaleByDaysPerPeriod", "", true)
+    schema:register(XMLValueType.FLOAT, "milkContracts.settings.loyalty#maxBonusPercent", "", -1)
     schema:register(XMLValueType.INT,  "milkContracts.settings.scaling#referenceDays", "", 30)
 
     local key = "milkContracts.dairies.dairy(?)"
@@ -59,6 +60,7 @@ local function loadSettings(xmlFile)
         healthAcrossAll         = xmlFile:getValue("milkContracts.settings.health#acrossAllHusbandries", true),
         keepSurplusInStorage    = xmlFile:getValue("milkContracts.settings.surplus#keepInStorage", true),
         scaleByPeriod           = xmlFile:getValue("milkContracts.settings.scaling#scaleByDaysPerPeriod", true),
+        maxLoyaltyBonusPercent  = xmlFile:getValue("milkContracts.settings.loyalty#maxBonusPercent", -1),
         referenceDays           = xmlFile:getValue("milkContracts.settings.scaling#referenceDays", 30),
     }
 end
