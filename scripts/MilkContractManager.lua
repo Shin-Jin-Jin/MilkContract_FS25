@@ -512,7 +512,14 @@ function MilkContractManager:doExtend(farmId, milkType)
     -- Vertraege nicht ueber Verlaengerungen an gebundene heranwachsen.
     c.periodsElapsed     = 0
     if self:hasObligation(c.dairy) then
-        c.priceBonus     = (c.priceBonus or 1) * (1 + MilkContractManager.LOYALTY_BONUS)
+        local bonus = (c.priceBonus or 1) * (1 + MilkContractManager.LOYALTY_BONUS)
+        local limit = self:getSettings().maxLoyaltyBonusPercent
+        if limit ~= nil and limit >= 0 then
+            -- Nur den Treuebonus begrenzen, der Laufzeitbonus bleibt erhalten.
+            local termBonus = self:getDurationBonus(c.durationMonths, c.dairy)
+            bonus = math.min(bonus, termBonus * (1 + limit / 100))
+        end
+        c.priceBonus = bonus
     end
     c.deliveredThisPeriod = 0
     c.deliveredTotal      = 0

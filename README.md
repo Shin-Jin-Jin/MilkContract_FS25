@@ -121,7 +121,9 @@ Open the developer console (`~`) — state-changing commands run on host / singl
 
 ## Configuration
 
-All dairies and their conditions live in `molkereien.xml` (data-driven). Tunable constants in the scripts: default penalty factor, loyalty bonus, early-cancellation factor, and the duration/offer ranges.
+All dairies and their conditions live in `molkereien.xml` (data-driven). Under `<settings>`, `<loyalty maxBonusPercent="15" />` caps the cumulative loyalty bonus at 15% above the original term price. Set it to 0 to disable loyalty bonuses or -1 for unlimited compounding. Omitting the setting also preserves unlimited compounding. The cap applies at renewal, including to existing contracts above the limit. Accrued payments are unchanged.
+
+Tunable constants in the scripts: default penalty factor, loyalty bonus, early-cancellation factor, and the duration/offer ranges.
 
 ## Version
 
